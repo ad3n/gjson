@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/ad3n/gjson"
+	"github.com/tidwall/pretty"
 )
 
 type syntaxBlock struct {
@@ -328,18 +329,23 @@ func TestSyntaxBuiltInModifiers(t *testing.T) {
 }
 
 func TestSyntaxPrettyOptions(t *testing.T) {
+	const doc = `{"b":[1,2],"a":3}`
+
+	sorted := *pretty.DefaultOptions
+	sorted.SortKeys = true
+
 	for _, tc := range []struct{ name, path, want string }{
-		{"default", `@pretty`, `{ "b": [1, 2], "a": 3 }`},
-		{"sortKeys", `@pretty:{"sortKeys":true}`, `{ "a": 3, "b": [1, 2] }`},
-		{"indent", `@pretty:{"indent":"\t","width":0}`, "{\n\t\"b\": [\n\t\t1,\n\t\t2\n\t],\n\t\"a\": 3\n}"},
-		{"prefix", `@pretty:{"prefix":"\t","width":0}`, "{\n\t  \"b\": [\n\t    1,\n\t    2\n\t  ],\n\t  \"a\": 3\n\t}"},
-		{"width", `@pretty:{"width":0}`, "{\n  \"b\": [\n    1,\n    2\n  ],\n  \"a\": 3\n}"},
+		{"default", `@pretty`, string(pretty.Pretty([]byte(doc)))},
+		{"sortKeys", `@pretty:{"sortKeys":true}`, string(pretty.PrettyOptions([]byte(doc), &sorted))},
+		{"indent", `@pretty:{"indent":"\t","width":0}`, "{\n\t\"b\": [\n\t\t1,\n\t\t2\n\t],\n\t\"a\": 3\n}\n"},
+		{"prefix", `@pretty:{"prefix":"\t","width":0}`, "{\n\t  \"b\": [\n\t    1,\n\t    2\n\t  ],\n\t  \"a\": 3\n\t}\n"},
+		{"width", `@pretty:{"width":0}`, "{\n  \"b\": [\n    1,\n    2\n  ],\n  \"a\": 3\n}\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := gjson.Get(`{"b":[1,2],"a":3}`, tc.path)
+			got := gjson.Get(doc, tc.path)
 
-			if got.Raw != tc.want+"\n" {
-				t.Fatalf("got %q, want %q", got.Raw, tc.want+"\n")
+			if got.Raw != tc.want {
+				t.Fatalf("got %q, want %q", got.Raw, tc.want)
 			}
 		})
 	}

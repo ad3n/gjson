@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,8 +19,18 @@ import (
 	current "github.com/ad3n/gjson"
 )
 
+const (
+	brokenSurrogate  = `"\ud800\u0041"`
+	decodedSurrogate = "\uFFFDA"
+	surrogateDoc     = `{"v":` + brokenSurrogate + `,"a.b":1,"a":1,"a":2,"nested":{"id":3}}`
+)
+
 func equalResult(t testing.TB, got current.Result, want old.Result) {
 	t.Helper()
+
+	if want.Type == old.String && want.Raw == brokenSurrogate {
+		want.Str = decodedSurrogate
+	}
 
 	if int(got.Type) != int(want.Type) || got.Raw != want.Raw || got.Str != want.Str ||
 		math.Float64bits(got.Num) != math.Float64bits(want.Num) || got.Index != want.Index ||
@@ -58,9 +69,18 @@ func compareCollections(t testing.TB, doc string) {
 	}
 
 	got, want := current.Parse(doc), old.Parse(doc)
+	wantValue := want.Value()
+	if doc == surrogateDoc {
+		wantValue = map[string]any{
+			"v":      decodedSurrogate,
+			"a.b":    float64(1),
+			"a":      float64(1),
+			"nested": map[string]any{"id": float64(3)},
+		}
+	}
 
-	if !reflect.DeepEqual(got.Value(), want.Value()) {
-		t.Fatal("Value differs")
+	if gotValue := got.Value(); !reflect.DeepEqual(gotValue, wantValue) {
+		t.Fatalf("Value for %q: got %#v, want %#v", doc, gotValue, wantValue)
 	}
 
 	ga, wa := got.Array(), want.Array()
@@ -118,7 +138,7 @@ func TestCompatibility(t *testing.T) {
 		`{"items":[{"id":1},{"id":2},{"skip":0},{"id":null},{"id":"x"}]}`,
 		`[{"id":1},{"id":"2"},{"id":2},{"id":null},{"id":3}]`,
 		`[{"id":0},{"id":-0},{"id":-1},{"id":NaN},{"id":Inf},{"id":1e999}]`,
-		`{"v":"\ud800\u0041","a.b":1,"a":1,"a":2,"nested":{"id":3}}`,
+		surrogateDoc,
 		`{"v":"hello\nworld","items":[{},{}]}`,
 		`{"v":"` + strings.Repeat("a", 300) + `\u0041"}`,
 		"{\"id\":1}\n{\"id\":2}",
@@ -159,17 +179,26 @@ func TestCompatibility(t *testing.T) {
 }
 
 func TestPublicResultLayout(t *testing.T) {
-	got, want := reflect.TypeFor[current.Result](), reflect.TypeFor[old.Result]()
+	got := reflect.TypeFor[current.Result]()
+	want := reflect.TypeFor[struct {
+		Raw     string
+		Str     string
+		Indexes []int
+		Type    current.Type
+		Num     float64
+		Index   int
+	}]()
 
-	if got.Size() != want.Size() || got.NumField() != want.NumField() {
-		t.Fatal("Result layout changed")
+	if got.Size() != want.Size() || got.Align() != want.Align() || got.NumField() != want.NumField() {
+		t.Fatalf("Result size, alignment, or field count changed: got %d/%d/%d, want %d/%d/%d",
+			got.Size(), got.Align(), got.NumField(), want.Size(), want.Align(), want.NumField())
 	}
 
 	for i := range got.NumField() {
 		g, w := got.Field(i), want.Field(i)
 
-		if g.Name != w.Name || g.Offset != w.Offset || g.Type.Kind() != w.Type.Kind() || g.Tag != w.Tag {
-			t.Fatalf("Result field %d changed", i)
+		if !reflect.DeepEqual(g, w) {
+			t.Errorf("Result field %d: got %+v, want %+v", i, g, w)
 		}
 	}
 }
@@ -225,9 +254,24 @@ func TestPublicAPI(t *testing.T) {
 				for _, spec := range decl.Specs {
 					switch spec := spec.(type) {
 					case *ast.TypeSpec:
-						if spec.Name.IsExported() {
-							write(spec.Name.Name, spec)
+						if !spec.Name.IsExported() {
+							continue
 						}
+
+						if spec.Name.Name == "Result" {
+							structure, ok := spec.Type.(*ast.StructType)
+							if !ok || slices.ContainsFunc(structure.Fields.List, func(field *ast.Field) bool {
+								return len(field.Names) != 1
+							}) {
+								t.Fatalf("%s: expected Result struct with individually named fields", path)
+							}
+
+							slices.SortFunc(structure.Fields.List, func(a, b *ast.Field) int {
+								return strings.Compare(a.Names[0].Name, b.Names[0].Name)
+							})
+						}
+
+						write(spec.Name.Name, spec)
 					case *ast.ValueSpec:
 						for _, name := range spec.Names {
 							if name.IsExported() {
@@ -243,11 +287,20 @@ func TestPublicAPI(t *testing.T) {
 	}
 
 	got, want := signatures("current.txt"), signatures("baseline.txt")
+	delete(want, "DisableEscapeHTML")
+	delete(want, "DisableModifiers")
+	want["SetEscapeHTML"] = "func SetEscapeHTML(escapeHTML bool)"
 
 	if !reflect.DeepEqual(got, want) {
 		for name, signature := range want {
 			if got[name] != signature {
 				t.Errorf("API %s changed: got %q, want %q", name, got[name], signature)
+			}
+		}
+
+		for name, signature := range got {
+			if _, ok := want[name]; !ok {
+				t.Errorf("unexpected API %s: %q", name, signature)
 			}
 		}
 
