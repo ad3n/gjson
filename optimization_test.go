@@ -149,6 +149,25 @@ func TestZeroAllocationPaths(t *testing.T) {
 	}
 }
 
+func TestGetBytesLiteralAllocations(t *testing.T) {
+	const doc = `{"true":true,"false":false,"null":null,"zero":0,"digit":7,"nine":9}`
+
+	for _, path := range []string{"true", "false", "null", "zero", "digit", "nine"} {
+		t.Run(path, func(t *testing.T) {
+			data := []byte(doc)
+
+			if n := testing.AllocsPerRun(100, func() { benchmarkResult = GetBytes(data, path) }); n != 0 {
+				t.Errorf("got %g allocations, want zero", n)
+			}
+
+			clear(data)
+			if want := Get(doc, path); !reflect.DeepEqual(benchmarkResult, want) {
+				t.Fatalf("after clearing input: got %#v, want %#v", benchmarkResult, want)
+			}
+		})
+	}
+}
+
 func FuzzBoolCompatibility(f *testing.F) {
 	for _, s := range []string{"", "TrUe", "FALSE", "1", "0", "invalid", "\xff"} {
 		f.Add(s)

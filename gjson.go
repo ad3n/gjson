@@ -120,7 +120,7 @@ type (
 	}
 
 	reverseBuffer struct {
-		values []Result
+		values []string
 	}
 )
 
@@ -2413,7 +2413,25 @@ func GetBytes(json []byte, path string) Result {
 	str := uintptr(unsafe.Pointer(unsafe.StringData(result.Str)))
 
 	if len(result.Raw) > 0 && raw-start < uintptr(len(json)) {
-		result.Raw = strings.Clone(result.Raw)
+		switch result.Type {
+		case True:
+			if result.Raw == "true" {
+				result.Raw = "true"
+				return result
+			}
+		case False:
+			if result.Raw == "false" {
+				result.Raw = "false"
+				return result
+			}
+		case Null:
+			if result.Raw == "null" {
+				result.Raw = "null"
+				return result
+			}
+		}
+
+		result.Raw = string(stringBytes(result.Raw))
 		if len(result.Str) > 0 && str-raw < uintptr(len(result.Raw)) &&
 			uintptr(len(result.Str)) <= uintptr(len(result.Raw))-(str-raw) {
 			offset := int(str - raw)
@@ -3316,17 +3334,33 @@ func releaseReverseBuffer(buffer *reverseBuffer) {
 }
 
 func modReverse(json, arg string) string {
-	res := Parse(json)
-	if res.Raw == "[]" {
+	switch json {
+	case "[]":
 		return "[]"
-	}
-
-	if res.Raw == "{}" {
+	case "{}":
 		return "{}"
 	}
 
+	res := Parse(json)
+	if res.Type != JSON {
+		return json
+	}
+
+	if len(res.Raw) > 1 {
+		next := res.Raw[1]
+		if next <= ' ' || next == ']' || next == '}' {
+			tail := trim(res.Raw[1:])
+			switch {
+			case res.Raw[0] == '[' && tail == "]":
+				return "[]"
+			case res.Raw[0] == '{' && tail == "}":
+				return "{}"
+			}
+		}
+	}
+
 	if res.IsArray() {
-		var values []Result
+		var values []string
 		if len(json) <= 16*1024 {
 			buffer := reverseBufferPool.Get().(*reverseBuffer)
 			defer func() {
@@ -3338,9 +3372,13 @@ func modReverse(json, arg string) string {
 		}
 
 		res.ForEach(func(_, value Result) bool {
-			values = append(values, value)
+			values = append(values, value.Raw)
 			return true
 		})
+		if len(values) == 0 {
+			return "[]"
+		}
+
 		out := make([]byte, 0, len(json))
 		out = append(out, '[')
 		for i, j := len(values)-1, 0; i >= 0; i, j = i-1, j+1 {
@@ -3348,7 +3386,7 @@ func modReverse(json, arg string) string {
 				out = append(out, ',')
 			}
 
-			out = append(out, values[i].Raw...)
+			out = append(out, values[i]...)
 		}
 
 		out = append(out, ']')
@@ -3356,7 +3394,7 @@ func modReverse(json, arg string) string {
 	}
 
 	if res.IsObject() {
-		var keyValues []Result
+		var keyValues []string
 		if len(json) <= 16*1024 {
 			buffer := reverseBufferPool.Get().(*reverseBuffer)
 			defer func() {
@@ -3368,9 +3406,13 @@ func modReverse(json, arg string) string {
 		}
 
 		res.ForEach(func(key, value Result) bool {
-			keyValues = append(keyValues, key, value)
+			keyValues = append(keyValues, key.Raw, value.Raw)
 			return true
 		})
+		if len(keyValues) == 0 {
+			return "{}"
+		}
+
 		out := make([]byte, 0, len(json))
 		out = append(out, '{')
 		for i, j := len(keyValues)-2, 0; i >= 0; i, j = i-2, j+1 {
@@ -3378,9 +3420,9 @@ func modReverse(json, arg string) string {
 				out = append(out, ',')
 			}
 
-			out = append(out, keyValues[i+0].Raw...)
+			out = append(out, keyValues[i]...)
 			out = append(out, ':')
-			out = append(out, keyValues[i+1].Raw...)
+			out = append(out, keyValues[i+1]...)
 		}
 
 		out = append(out, '}')

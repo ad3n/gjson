@@ -34,6 +34,20 @@ func BenchmarkLookup(b *testing.B) {
 	}
 }
 
+func BenchmarkGetBytesLiterals(b *testing.B) {
+	data := []byte(`{"true":true,"false":false,"null":null,"digit":7,"multiDigit":37}`)
+
+	for _, path := range []string{"true", "false", "null", "digit", "multiDigit"} {
+		b.Run(path, func(b *testing.B) {
+			b.ReportAllocs()
+
+			for b.Loop() {
+				benchmarkResult = GetBytes(data, path)
+			}
+		})
+	}
+}
+
 func BenchmarkBool(b *testing.B) {
 	for _, value := range []string{"true", "TrUe", "FALSE", "invalid"} {
 		b.Run(value, func(b *testing.B) {
@@ -145,6 +159,19 @@ func BenchmarkModifierLookup(b *testing.B) {
 }
 
 func BenchmarkReverse(b *testing.B) {
+	for _, tc := range []struct{ name, doc string }{
+		{"array/whitespace", "[ \n ]"},
+		{"object/whitespace", "{ \n }"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+
+			for b.Loop() {
+				benchmarkResult = Get(tc.doc, "@reverse")
+			}
+		})
+	}
+
 	for _, size := range []int{0, 3, 64, 1000, 2048} {
 		array := "[" + strings.TrimSuffix(strings.Repeat(`{"v":123},`, size), ",") + "]"
 		object := "{" + strings.TrimSuffix(strings.Repeat(`"v":123,`, size), ",") + "}"

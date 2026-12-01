@@ -1,7 +1,6 @@
 package gjson
 
 import (
-	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -9,19 +8,20 @@ import (
 )
 
 func TestReverseBufferRelease(t *testing.T) {
-	values := make([]Result, 8)
+	values := make([]string, 8)
 	for i := range values {
-		values[i] = Result{Raw: "input", Str: "value", Indexes: []int{1}}
+		values[i] = "input"
 	}
+
 	buffer := &reverseBuffer{values: values}
 	releaseReverseBuffer(buffer)
 	for _, value := range values {
-		if !reflect.DeepEqual(value, Result{}) {
+		if value != "" {
 			t.Fatal("pool retains input references")
 		}
 	}
 
-	oversized := &reverseBuffer{values: make([]Result, 1025)}
+	oversized := &reverseBuffer{values: make([]string, 1025)}
 	releaseReverseBuffer(oversized)
 	if oversized.values != nil {
 		t.Fatal("oversized backing array retained")
@@ -32,17 +32,29 @@ func TestReversePoolOwnership(t *testing.T) {
 	for _, tc := range []struct{ doc, want string }{
 		{`[1,2,3]`, `[3,2,1]`},
 		{`{"a":1,"a":2,"b":3}`, `{"b":3,"a":2,"a":1}`},
-		{`[]`, `[]`}, {`{}`, `{}`},
+		{`[]`, `[]`}, {`{}`, `{}`}, {"[ \n ]", `[]`}, {"{ \n }", `{}`},
 	} {
 		retained := Get(tc.doc, "@reverse")
+		data := []byte(tc.doc)
+		retainedBytes := GetBytes(data, "@reverse")
+		clear(data)
+
 		for range 50 {
 			Get(`["replacement",{"nested":true}]`, "@reverse")
 			Get(`{"other":"value"}`, "@reverse")
 		}
 
 		runtime.GC()
-		if retained.Raw != tc.want || Get(tc.doc, "@reverse").Raw != tc.want {
+		if retained.Raw != tc.want || retainedBytes.Raw != tc.want || Get(tc.doc, "@reverse").Raw != tc.want {
 			t.Fatal("pooled storage changed returned result or failed after GC")
+		}
+	}
+}
+
+func TestReverseEmptyAllocations(t *testing.T) {
+	for _, doc := range []string{"[ \n ]", "{ \n }", "[] \n", "{} \n"} {
+		if n := testing.AllocsPerRun(100, func() { benchmarkResult = Get(doc, "@reverse") }); n != 0 {
+			t.Errorf("%q allocated %g times, want zero", doc, n)
 		}
 	}
 }
