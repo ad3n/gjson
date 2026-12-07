@@ -1706,12 +1706,6 @@ func parseArray(c *parseContext, i int, path string) (int, bool) {
 	}
 
 	procQuery := func(qval Result) bool {
-		if rp.query.all {
-			if len(multires) == 0 {
-				multires = append(multires, '[')
-			}
-		}
-
 		var tmp parseContext
 		tmp.value = qval
 		fillIndex(c.json, &tmp)
@@ -1755,7 +1749,9 @@ func parseArray(c *parseContext, i int, path string) (int, bool) {
 		}
 
 		if raw != "" {
-			if len(multires) > 1 {
+			if len(multires) == 0 {
+				multires = append(multires, '[')
+			} else {
 				multires = append(multires, ',')
 			}
 
@@ -1973,7 +1969,7 @@ func parseArray(c *parseContext, i int, path string) (int, bool) {
 				if !c.value.Exists() {
 					if len(multires) > 0 {
 						c.value = Result{
-							Raw:     string(append(multires, ']')),
+							Raw:     bytesString(append(multires, ']')),
 							Type:    JSON,
 							Indexes: queryIndexes,
 						}

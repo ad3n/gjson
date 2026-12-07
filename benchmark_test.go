@@ -107,6 +107,28 @@ func BenchmarkQuery(b *testing.B) {
 	}
 }
 
+func BenchmarkQueryAll(b *testing.B) {
+	small := `[{"id":1},{"id":2},{"id":3}]`
+	large := "[" + strings.Repeat(`{"id":1},`, 999) + `{"id":1000}]`
+
+	for _, tc := range []struct{ name, doc, path string }{
+		{"no-match/3", small, "#(id>3)#.id"},
+		{"no-match/1000", large, "#(id>1000)#.id"},
+		{"missing-projection/3", small, "#(id>=1)#.missing"},
+		{"one-match/1000", large, "#(id>=1000)#.id"},
+		{"all-match/3", small, "#(id>=1)#.id"},
+		{"all-match/1000", large, "#(id>=1)#.id"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+
+			for b.Loop() {
+				benchmarkResult = Get(tc.doc, tc.path)
+			}
+		})
+	}
+}
+
 func BenchmarkIteration(b *testing.B) {
 	r := Parse(`[{"id":1},{"id":2},{"id":3}]`)
 	b.Run("Array", func(b *testing.B) {

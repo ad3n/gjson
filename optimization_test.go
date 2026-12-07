@@ -83,6 +83,22 @@ func TestNumericQueryCompatibility(t *testing.T) {
 	}
 }
 
+func TestEmptyQueryAllAllocations(t *testing.T) {
+	const doc = `[{"id":1},{"id":2}]`
+
+	for _, path := range []string{"#(id>2)#.id", "#(id>=1)#.missing"} {
+		t.Run(path, func(t *testing.T) {
+			if n := testing.AllocsPerRun(100, func() { benchmarkResult = Get(doc, path) }); n != 0 {
+				t.Errorf("got %g allocations, want zero", n)
+			}
+
+			if want := (Result{Type: JSON, Raw: "[]"}); !reflect.DeepEqual(benchmarkResult, want) {
+				t.Fatalf("got %#v, want %#v", benchmarkResult, want)
+			}
+		})
+	}
+}
+
 func TestGetBytesOwnershipAfterDecode(t *testing.T) {
 	for _, tc := range []struct{ doc, path string }{
 		{``, "v"},
@@ -99,6 +115,7 @@ func TestGetBytesOwnershipAfterDecode(t *testing.T) {
 		{`{"v":"plain"}`, "@this|v"},
 		{`["plain","hello\nworld"]`, "@reverse|0"},
 		{`["hello\nworld","plain"]`, "@reverse|0"},
+		{`[{"id":"plain"},{"id":"hello\nworld"}]`, "#(id!=null)#.id"},
 		{`{}`, `!"static"`},
 	} {
 		data := []byte(tc.doc)
