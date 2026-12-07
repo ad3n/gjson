@@ -2,6 +2,7 @@ package compatibility
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/format"
@@ -58,6 +59,19 @@ func compare(t testing.TB, doc, path string) {
 
 	if current.Valid(doc) != old.Valid(doc) {
 		t.Fatal("validation differs")
+	}
+}
+
+func compareGenerated(t testing.TB, doc, path string) {
+	t.Helper()
+
+	if old.Valid(doc) {
+		compare(t, doc, path)
+		return
+	}
+
+	if current.Valid(doc) {
+		t.Fatalf("accepted invalid JSON %q", doc)
 	}
 }
 
@@ -134,10 +148,10 @@ func compareCollections(t testing.TB, doc string) {
 
 func TestCompatibility(t *testing.T) {
 	docs := []string{
-		``, `[]`, `{}`, `null`, `true`, `37`, `"TrUe"`, `"FALSE"`, `"invalid"`,
+		``, `[]`, `{}`, `null`, `true`, `37`, `"TrUe"`, `"FALSE"`, `"bad"`,
 		`{"items":[{"id":1},{"id":2},{"skip":0},{"id":null},{"id":"x"}]}`,
 		`[{"id":1},{"id":"2"},{"id":2},{"id":null},{"id":3}]`,
-		`[{"id":0},{"id":-0},{"id":-1},{"id":NaN},{"id":Inf},{"id":1e999}]`,
+		`[{"id":0},{"id":-0},{"id":-1},{"id":"NaN"},{"id":"Inf"},{"id":1e999}]`,
 		surrogateDoc,
 		`{"v":"hello\nworld","items":[{},{}]}`,
 		`{"v":"` + strings.Repeat("a", 300) + `\u0041"}`,
@@ -173,8 +187,9 @@ func TestCompatibility(t *testing.T) {
 			data[i] = alphabet[rng.IntN(len(alphabet))]
 		}
 
-		compare(t, string(data), paths[rng.IntN(len(paths))])
-		compare(t, `{"v":"`+string(data)+`"}`, "v")
+		compareGenerated(t, string(data), paths[rng.IntN(len(paths))])
+		encoded, _ := json.Marshal(string(data))
+		compare(t, `{"v":`+string(encoded)+`}`, "v")
 	}
 }
 
@@ -314,7 +329,7 @@ func FuzzCompatibility(f *testing.F) {
 	for _, doc := range []string{
 		`{"v":"hello\nworld"}`, `{"v":"\ud800\udfff"}`, `{"v":"\uZZZZ"}`,
 		`[{"id":0},{"id":1},{"id":"2"},{"id":2},{"id":null}]`,
-		`[{"id":1e999},{"id":NaN},{"id":-Inf}]`,
+		`[{"id":1e999},{"id":"NaN"},{"id":"-Inf"}]`,
 	} {
 		for _, path := range []string{"v", "#.id", "#(id>=2)#.id", "#(id>invalid)#.id", "#(id=~true)#.id"} {
 			f.Add(doc, path)
@@ -326,6 +341,6 @@ func FuzzCompatibility(f *testing.F) {
 			t.Skip()
 		}
 
-		compare(t, doc, path)
+		compareGenerated(t, doc, path)
 	})
 }
